@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod auth;
 pub mod auth_passthrough;
 pub mod client;
 pub mod cmd_args;

@@ -13,7 +13,7 @@ use tokio::sync::broadcast::Receiver;
 use tokio::sync::mpsc::Sender;
 
 use crate::admin::{generate_server_parameters_for_admin, handle_admin};
-use crate::auth_passthrough::refetch_auth_hash;
+use crate::auth::{Authenticator, ChainAuthenticator, SqlAuthenticator, StaticConfigAuthenticator};
 use crate::config::{
     get_config, get_idle_client_in_transaction_timeout, Address, AuthType, PoolMode,
 };
@@ -626,72 +626,45 @@ where
                         }
                     };
 
-                    let password_hash = if let Some(password) = &pool.settings.user.password {
-                        Some(md5_hash_password(username, password, &salt))
-                    } else {
-                        if !get_config().is_auth_query_configured() {
+                    let authenticators: Vec<Box<dyn Authenticator>> = vec![
+                        Box::new(StaticConfigAuthenticator),
+                        Box::new(SqlAuthenticator),
+                    ];
+                    let authenticator = ChainAuthenticator::new(authenticators);
+
+                    let stored_hash = match authenticator
+                        .get_password_hash(username, &pool, false)
+                        .await
+                    {
+                        Ok(hash) => hash,
+                        Err(err) => {
                             wrong_password(&mut write, username).await?;
-                            return Err(Error::ClientAuthImpossible(username.into()));
+                            return Err(err);
                         }
-
-                        let mut hash = (*pool.auth_hash.read()).clone();
-
-                        if hash.is_none() {
-                            warn!(
-                                "Query auth configured \
-                                  but no hash password found \
-                                  for pool {}. Will try to refetch it.",
-                                pool_name
-                            );
-
-                            match refetch_auth_hash(&pool).await {
-                                Ok(fetched_hash) => {
-                                    warn!(
-                                        "Password for {}, obtained. Updating.",
-                                        client_identifier
-                                    );
-
-                                    {
-                                        let mut pool_auth_hash = pool.auth_hash.write();
-                                        *pool_auth_hash = Some(fetched_hash.clone());
-                                    }
-
-                                    hash = Some(fetched_hash);
-                                }
-
-                                Err(err) => {
-                                    wrong_password(&mut write, username).await?;
-
-                                    return Err(Error::ClientAuthPassthroughError(
-                                        err.to_string(),
-                                        client_identifier,
-                                    ));
-                                }
-                            }
-                        };
-
-                        Some(md5_hash_second_pass(&hash.unwrap(), &salt))
                     };
+
+                    let expected_response = md5_hash_second_pass(&stored_hash, &salt);
 
                     // Once we have the resulting hash, we compare with what the client gave us.
                     // If they do not match and auth query is set up, we try to refetch the hash one more time
                     // to see if the password has changed since the pool was created.
                     //
                     // @TODO: we could end up fetching again the same password twice (see above).
-                    if password_hash.unwrap() != password_response {
+                    if expected_response != password_response {
                         warn!(
                             "Invalid password {}, will try to refetch it.",
                             client_identifier
                         );
 
-                        let fetched_hash = match refetch_auth_hash(&pool).await {
-                            Ok(fetched_hash) => fetched_hash,
-                            Err(err) => {
-                                wrong_password(&mut write, username).await?;
+                        let fetched_hash =
+                            match authenticator.get_password_hash(username, &pool, true).await {
+                                Ok(fetched_hash) => fetched_hash,
+                                Err(err) => {
+                                    wrong_password(&mut write, username).await?;
 
-                                return Err(err);
-                            }
-                        };
+                                    return Err(err);
+                                }
+                            };
 
                         let new_password_hash = md5_hash_second_pass(&fetched_hash, &salt);
 
@@ -701,11 +674,6 @@ where
                                 "Password for {}, changed in server. Updating.",
                                 client_identifier
                             );
-
-                            {
-                                let mut pool_auth_hash = pool.auth_hash.write();
-                                *pool_auth_hash = Some(fetched_hash);
-                            }
                         } else {
                             wrong_password(&mut write, username).await?;
                             return Err(Error::ClientGeneralError(

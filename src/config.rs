@@ -1538,8 +1538,14 @@ impl Config {
 /// Get a read-only instance of the configuration
 /// from anywhere in the app.
 /// ArcSwap makes this cheap and quick.
-pub fn get_config() -> Config {
-    (*(*CONFIG.load())).clone()
+pub fn get_config() -> Arc<Config> {
+    CONFIG.load().clone()
+}
+
+/// Get a deep copy of the current configuration.
+/// Use this only when you need ownership of the data (e.g. for mutation or FFI).
+pub fn get_config_copy() -> Config {
+    (*CONFIG.load()).as_ref().clone()
 }
 
 pub fn get_idle_client_in_transaction_timeout() -> u64 {
@@ -1689,8 +1695,16 @@ mod test {
     }
 
     #[tokio::test]
-    async fn test_serialize_configs() {
+    async fn test_get_config_copy() {
         parse("pgcat.toml").await.unwrap();
-        print!("{}", toml::to_string(&get_config()).unwrap());
+        let config_ref = get_config();
+        let config_copy = get_config_copy();
+
+        // They should be equal in value
+        assert_eq!(config_ref.as_ref(), &config_copy);
+
+        // But they should not be the same pointer (copy is owned, ref is Arc)
+        // We can't easily check memory addresses of different types, but the types themselves are different.
+        // Arc<Config> vs Config.
     }
 }

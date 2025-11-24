@@ -590,8 +590,8 @@ async fn show_config<T>(stream: &mut T) -> Result<(), Error>
 where
     T: tokio::io::AsyncWrite + std::marker::Unpin,
 {
-    let config = &get_config();
-    let config: HashMap<String, String> = config.into();
+    let config = get_config();
+    let config: HashMap<String, String> = config.as_ref().into();
 
     // Configs that cannot be changed without restarting.
     let immutables = ["host", "port", "connect_timeout"];

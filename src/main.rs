@@ -237,6 +237,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = shutdown_tx.send(());
                     let exit_tx = exit_tx.clone();
                     let _ = drain_tx.send(0).await;
+                    let config = config.clone();
 
                     tokio::task::spawn(async move {
                         let mut interval = tokio::time::interval(tokio::time::Duration::from_millis(config.general.shutdown_timeout));
@@ -275,6 +276,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let tls_certificate = get_config().general.tls_certificate.clone();
 
                     configure_socket(&socket);
+                    let config = config.clone();
 
                     tokio::task::spawn(async move {
                         let start = chrono::offset::Utc::now().naive_utc();

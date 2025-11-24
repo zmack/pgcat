@@ -105,8 +105,8 @@ impl CachedResolverConfig {
     }
 }
 
-impl From<crate::config::Config> for CachedResolverConfig {
-    fn from(config: crate::config::Config) -> Self {
+impl From<&crate::config::Config> for CachedResolverConfig {
+    fn from(config: &crate::config::Config) -> Self {
         CachedResolverConfig::new(config.general.dns_max_ttl, config.general.dns_cache_enabled)
     }
 }
@@ -285,7 +285,7 @@ impl CachedResolver {
     // cache.
     pub async fn from_config() -> Result<(), Error> {
         let cached_resolver = CACHED_RESOLVER.load();
-        let desired_config = CachedResolverConfig::from(get_config());
+        let desired_config = CachedResolverConfig::from(get_config().as_ref());
 
         if cached_resolver.config != desired_config {
             if let Some(ref refresh_loop) = *(cached_resolver.refresh_loop.write().unwrap()) {
